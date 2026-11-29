@@ -1,0 +1,42 @@
+# One case per bottleneck: which profiler answers the question, and where to look for the fix.
+# TODO: per-hardware (sm_90 / sm_100 ...) and per-frontend directions inside each case.
+
+rule "Read intra-kernel traces with gwatch show, or @xplain on top of it, never a hand-written JSON parser."
+rule "Save every report a diagnosis writes as a pre_* file in the iteration's directory, so the measurement after the change has its pre to compare with."
+
+task diagnose(signal, report, iter)
+  if signal contains "memory"
+    run memory(report, iter)
+  elif signal contains "compute"
+    run compute(report, iter)
+  elif signal contains "stall"
+    run stall(report, iter)
+  elif signal contains "pipeline"
+    run pipeline(report, iter)
+  elif signal contains "occupancy"
+    run occupancy(report, iter)
+  else
+    do "The bottleneck is not clear yet: walk the diagnostic stack one level deeper than the last iteration did (range profile, then @gwatch-cuda-pc-sampling, then @gwatch-cuda-xtrace), saving each report as {report}/{iter}/pre_*, until one resource stands out."
+
+task memory(report, iter)
+  do "Locate the memory traffic: DRAM / L2 / L1 throughput and sectors per request from the range profile, and per-instruction load and store counts with @gwatch-cuda-sass-metrics. Save the reports as {report}/{iter}/pre_*."
+  do "Look for the change among: data reuse and tiling, fusion, coalesced and vectorized access, shared-memory layout and swizzle, async copies (cp.async / TMA)."
+
+task compute(report, iter)
+  do "Check which pipes are saturated in the range profile, and whether the compiler emitted the expected tensor-core instructions with @gwatch-cuda-binary-analysis. Save the reports as {report}/{iter}/pre_*."
+  do "Look for the change among: tensor-core use (MMA / WGMMA / tcgen05 shape and dtype), redundant computation, cheaper math, instruction mix."
+
+task stall(report, iter)
+  if ask "Does the target kernel allocate tensor memory (tcgen05.alloc)?"
+    do "PC sampling loses most samples on this kernel: read stalls from range-profile stall counters, and per-instruction counts with @gwatch-cuda-sass-metrics. Save the reports as {report}/{iter}/pre_*."
+  else
+    do "Find the hot PCs and their stall reasons with @gwatch-cuda-pc-sampling, and read the SASS window around them with @gwatch-cuda-binary-analysis. Save the reports as {report}/{iter}/pre_*."
+  do "Look for the change that removes the dominant stall reason at the hottest PCs: dependency chains, barriers, MIO / LSU throttle, register spills."
+
+task pipeline(report, iter)
+  do "Trace the kernel's phases with @gwatch-cuda-xtrace (and its subskill for this kernel's frontend: @gwatch-cuda-xtrace-sass, @gwatch-cuda-xtrace-cuda, @gwatch-cuda-xtrace-triton, @gwatch-cuda-xtrace-cutedsl or @gwatch-cuda-xtrace-tilelang) into {report}/{iter}/pre_trace.json, and read the bubbles and overlap with @xplain."
+  do "Look for the change among: deeper or rebalanced pipeline stages, warp specialization, fewer or cheaper barriers, overlapping the epilogue."
+
+task occupancy(report, iter)
+  do "Read registers, shared memory per block and achieved occupancy from the range profile and @gwatch-cuda-binary-analysis. Save the reports as {report}/{iter}/pre_*."
+  do "Look for the change among: register pressure, shared-memory footprint, block shape, launch bounds."

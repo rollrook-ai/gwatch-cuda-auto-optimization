@@ -1,0 +1,19 @@
+[cookbook]
+name = "gwatch-cuda-auto-optimization"
+version = "0.2.0"
+description = "Optimize a GPU kernel with G-Watch within a time budget."
+entry = "main.runa"
+
+[skills]
+gwatch-cuda-range-profile = { path = "skills/G-Watch/skills/gwatch-cuda-range-profile" }
+gwatch-cuda-pc-sampling = { path = "skills/G-Watch/skills/gwatch-cuda-pc-sampling" }
+gwatch-cuda-sass-metrics = { path = "skills/G-Watch/skills/gwatch-cuda-sass-metrics" }
+gwatch-cuda-xtrace = { path = "skills/G-Watch/skills/gwatch-cuda-xtrace" }
+gwatch-cuda-xtrace-sass = { path = "skills/G-Watch/skills/gwatch-cuda-xtrace-sass" }
+gwatch-cuda-xtrace-cuda = { path = "skills/G-Watch/skills/gwatch-cuda-xtrace-cuda" }
+gwatch-cuda-xtrace-triton = { path = "skills/G-Watch/skills/gwatch-cuda-xtrace-triton" }
+gwatch-cuda-xtrace-cutedsl = { path = "skills/G-Watch/skills/gwatch-cuda-xtrace-cutedsl" }
+gwatch-cuda-xtrace-tilelang = { path = "skills/G-Watch/skills/gwatch-cuda-xtrace-tilelang" }
+gwatch-cuda-binary-analysis = { path = "skills/G-Watch/skills/gwatch-cuda-binary-analysis" }
+gwatch-cuda-microbenchmark = { path = "skills/G-Watch/skills/gwatch-cuda-microbenchmark" }
+xplain = { path = "skills/xplain/skills/xplain" }

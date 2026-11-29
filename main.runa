@@ -1,0 +1,26 @@
+# Optimize a GPU kernel with G-Watch within a time budget.
+# prepare (environment, workload, configs, runners) -> optimize (baseline, then a signal-driven
+# profile -> hypothesis -> change -> verify loop) -> deliver.
+# The @gwatch-* skills are manuals for single tools; this cookbook says when to use which.
+
+from prepare import prepare
+from optimize.loop import optimize
+from deliver import deliver
+
+rule "Every iteration answers the previous one. Before changing code, read the prior iteration's post_* files from disk, not from memory, and state what moved, by how much, and why your one next change should move the number you target."
+rule "One code change per iteration. A hyperparameter sweep or an autotuner run is one iteration, not many."
+rule "Before you use a G-Watch tool, open its skill and take the CLI from there, not from memory. Take metric names from gwatch list-metrics."
+rule "Never run two profiling tools at once: CUPTI sessions exclude each other. Call gwatch.cuda.start() before the module holding the target kernel loads."
+rule "Keep the configuration space and the locked metric set the same in every iteration, so iterations compare."
+rule "Correctness is checked across the full configuration space after every change. A faster wrong kernel is reverted at once."
+rule "Keep within the time budget you were given. When about a tenth of it is left, stop iterating and write the deliverables."
+
+task main
+  let workload = ask text "What is the absolute path of the workload repository (WORKLOAD_PATH)?"
+  let report = ask text "What is the absolute REPORT_PATH for this run? Use the one you were given, or $PWD/gwatch_reports/<kernel name>."
+  let budget = ask text "What is the time budget for this run (for example 1h or 5h), and when did it start?"
+  let gw = run prepare(workload, report)
+  run optimize(workload, report, budget, gw)
+  run deliver(workload, report, gw)
+
+start main
