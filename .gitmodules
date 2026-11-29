@@ -1,0 +1,8 @@
+[submodule "skills/G-Watch"]
+	path = skills/G-Watch
+	url = https://github.com/mars-compute-ai/G-Watch.git
+	shallow = true
+[submodule "skills/xplain"]
+	path = skills/xplain
+	url = https://github.com/mars-compute-ai/xplain.git
+	shallow = true
