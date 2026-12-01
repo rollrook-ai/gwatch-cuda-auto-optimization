@@ -1,9 +1,12 @@
 # The record of each iteration: code.patch, then one SectionAgent step, then checkpoint.{json,html}.
 
-task checkpoint(workload, report, iter, verdict)
-  if not workload is empty
-    let patch = sh "git -C {workload} diff $(cat {report}/baseline_commit.txt) > {report}/{iter}/code.patch"
-  do "Append the step {iter} to the run's single SectionAgent, following GWATCH_PATH/cuda/_examples/checkpoint.py: all six facets, citations to the post_* files it read and wrote, parent_step_id the iteration it builds on, verdict {verdict}. Dump checkpoint.json and checkpoint.html into {report}/{iter}/."
-  let ckpt = sh "test -s {report}/{iter}/checkpoint.json && test -f {report}/{iter}/code.patch"
-  if not ckpt.ok
-    do "The checkpoint for {iter} is missing; write code.patch and checkpoint.json before going on."
+from typing import Literal
+from runa import Do, Sh
+
+
+def checkpoint(workload: str, report: str, iteration: str, verdict: Literal["success", "partial", "failure"]) -> None:
+    if workload:
+        Sh(f"git -C {workload} diff $(cat {report}/baseline_commit.txt) > {report}/{iteration}/code.patch")
+    Do(f"Append the step {iteration} to the run's single SectionAgent, following GWATCH_PATH/cuda/_examples/checkpoint.py: all six facets, citations to the post_* files it read and wrote, parent_step_id the iteration it builds on, verdict {verdict}. Dump checkpoint.json and checkpoint.html into {report}/{iteration}/.")
+    if not Sh(f"test -s {report}/{iteration}/checkpoint.json && test -f {report}/{iteration}/code.patch"):
+        Do(f"The checkpoint for {iteration} is missing; write code.patch and checkpoint.json before going on.")

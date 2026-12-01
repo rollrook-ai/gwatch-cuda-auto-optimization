@@ -1,50 +1,60 @@
 # Preparation: everything the optimization needs before the first measurement.
 
-task prepare(workload, report)
-  let mk = sh "mkdir -p {report}"
-  let gw = sh "python3 -c 'import gwatch; print(gwatch.__path__[0])'"
-  if not gw.ok
-    fail "gwatch is not importable in this environment:\n{gw.out}"
-  run environment(report, gw.out)
-  run workload_and_kernel(workload, report)
-  run configuration_space(report, gw.out)
-  run runners(report, gw.out)
-  run baseline_commit(workload, report)
-  return gw.out
+from runa import AskText, Do, Fail, Sh, Skill, Warn
 
-task environment(report, gw)
-  let gpu = sh "nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv,noheader"
-  if not gpu.ok
-    fail "No usable GPU here:\n{gpu.out}"
-  do "Write {report}/env.md: the GPU ({gpu.out}), its architecture (sm_XX), the CUDA and gwatch versions, and GWATCH_PATH={gw}."
-  # TODO: per-hardware notes (Hopper / Blackwell / ...) and their measured ceilings.
-  do "Measure the GPU's ceilings that matter for this kernel (DRAM and shared-memory bandwidth, tensor-core throughput) with @gwatch-cuda-microbenchmark, and add them to {report}/env.md."
+microbenchmark = Skill("./skills/G-Watch/skills/gwatch-cuda-microbenchmark")
 
-task workload_and_kernel(workload, report)
-  do "Explore {workload}: the entry point, the kernel definitions, the frontend (CUDA C++, Triton, CuTe DSL or TileLang), the build steps and the parameters that set the shapes. Add how to run and how to rebuild it to {report}/env.md."
-  do "Write {report}/discover_kernels.py: gwatch.cuda.profile.ProfileContext().start_tracing_kernel_launch() around one run of the workload, then stop_tracing_kernel_launch(), printing each kernel's mangled prototype, grid and block. Run it and save the output to {report}/kernels.txt."
-  let kernels = sh "test -s {report}/kernels.txt"
-  if not kernels.ok
-    fail "Kernel discovery found nothing: {report}/kernels.txt is missing or empty."
-  let regex = ask text "Which kernel regex selects the target kernel(s) in {report}/kernels.txt?"
-  do "Record the kernel regex {regex} in {report}/env.md."
 
-task configuration_space(report, gw)
-  do "Build the input configuration space: 5 to 15 representative configurations covering small, medium and large shapes, every supported dtype and the flags that change code paths. Save it as {report}/test_configs.json in the format of {gw}/cuda/_examples/sample_configs.json."
-  let configs = sh "python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))' {report}/test_configs.json"
-  if not configs.ok
-    fail "No valid configuration space at {report}/test_configs.json:\n{configs.out}"
+def prepare(workload: str, report: str) -> str:
+    Sh(f"mkdir -p {report}")
+    gw = Sh("python3 -c 'import gwatch; print(gwatch.__path__[0])'")
+    if not gw.ok:
+        Fail(f"gwatch is not importable in this environment:\n{gw.out}")
+    gw_path = gw.out.strip()
+    environment(report, gw_path)
+    workload_and_kernel(workload, report)
+    configuration_space(report, gw_path)
+    runners(report, gw_path)
+    baseline_commit(workload, report)
+    return gw_path
 
-# The runners every iteration reuses.
-task runners(report, gw)
-  do "Adapt the reference runners in {gw}/cuda/_examples/ to this workload and kernel regex, each taking --config: do_flops.py (latency, GBps, TFLOPS), do_correctness.py (against a reference implementation) and do_range_profile.py. Put them in {report}/runners/ and note their commands in {report}/env.md."
-  let smoke = sh "cd {report}/runners && python3 do_correctness.py --config {report}/test_configs.json"
-  if not smoke.ok
-    fail "The correctness runner fails on the unchanged code:\n{smoke.out}"
 
-task baseline_commit(workload, report)
-  let commit = sh "git -C {workload} rev-parse HEAD > {report}/baseline_commit.txt && git -C {workload} status --porcelain"
-  if not commit.ok
-    fail "Cannot record the baseline commit of {workload}:\n{commit.out}"
-  if not commit.out is empty
-    warn "The workload has uncommitted changes; every code.patch is a diff against them as well:\n{commit.out}"
+def environment(report: str, gw: str) -> None:
+    gpu = Sh("nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv,noheader")
+    if not gpu.ok:
+        Fail(f"No usable GPU here:\n{gpu.out}")
+    Do(f"Write {report}/env.md: the GPU ({gpu.out}), its architecture (sm_XX), the CUDA and gwatch versions, and GWATCH_PATH={gw}.")
+    # TODO: per-hardware notes (Hopper / Blackwell / ...) and their measured ceilings.
+    Do(f"Measure the GPU's ceilings that matter for this kernel (DRAM and shared-memory bandwidth, tensor-core throughput) with {microbenchmark}, and add them to {report}/env.md.")
+
+
+def workload_and_kernel(workload: str, report: str) -> None:
+    Do(f"Explore {workload}: the entry point, the kernel definitions, the frontend (CUDA C++, Triton, CuTe DSL or TileLang), the build steps and the parameters that set the shapes. Add how to run and how to rebuild it to {report}/env.md.")
+    Do(f"Write {report}/discover_kernels.py: gwatch.cuda.profile.ProfileContext().start_tracing_kernel_launch() around one run of the workload, then stop_tracing_kernel_launch(), printing each kernel's mangled prototype, grid and block. Run it and save the output to {report}/kernels.txt.")
+    if not Sh(f"test -s {report}/kernels.txt"):
+        Fail(f"Kernel discovery found nothing: {report}/kernels.txt is missing or empty.")
+    regex = AskText(f"Which kernel regex selects the target kernel(s) in {report}/kernels.txt?")
+    Do(f"Record the kernel regex {regex} in {report}/env.md.")
+
+
+def configuration_space(report: str, gw: str) -> None:
+    Do(f"Build the input configuration space: 5 to 15 representative configurations covering small, medium and large shapes, every supported dtype and the flags that change code paths. Save it as {report}/test_configs.json in the format of {gw}/cuda/_examples/sample_configs.json.")
+    configs = Sh(f"python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))' {report}/test_configs.json")
+    if not configs.ok:
+        Fail(f"No valid configuration space at {report}/test_configs.json:\n{configs.out}")
+
+
+def runners(report: str, gw: str) -> None:
+    """The runners every iteration reuses."""
+    Do(f"Adapt the reference runners in {gw}/cuda/_examples/ to this workload and kernel regex, each taking --config: do_flops.py (latency, GBps, TFLOPS), do_correctness.py (against a reference implementation) and do_range_profile.py. Put them in {report}/runners/ and note their commands in {report}/env.md.")
+    smoke = Sh(f"cd {report}/runners && python3 do_correctness.py --config {report}/test_configs.json")
+    if not smoke.ok:
+        Fail(f"The correctness runner fails on the unchanged code:\n{smoke.out}")
+
+
+def baseline_commit(workload: str, report: str) -> None:
+    commit = Sh(f"git -C {workload} rev-parse HEAD > {report}/baseline_commit.txt && git -C {workload} status --porcelain")
+    if not commit.ok:
+        Fail(f"Cannot record the baseline commit of {workload}:\n{commit.out}")
+    if commit.out:
+        Warn(f"The workload has uncommitted changes; every code.patch is a diff against them as well:\n{commit.out}")

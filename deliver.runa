@@ -1,9 +1,12 @@
 # Deliverables, then the workload put back as it was.
 
-task deliver(workload, report, gw)
-  do "Write the deliverables into {report}: performance_report.md (every configuration, baseline vs optimized), code_modification_report.md (each change, its gain and its type), optimization_process_report.md (every iteration, failed ones included) and optimized.patch (git diff against the baseline commit)."
-  do "Draw {report}/performance_comparison.png with {gw}/cuda/_examples/do_plot.py: baseline vs optimized per configuration, annotated with the speedup."
-  let deliv = sh "cd {report} && test -s performance_report.md && test -s optimized.patch && test -s optimization_process_report.md && test -s performance_comparison.png"
-  if not deliv.ok
-    do "Some deliverables are missing or empty in {report}; write them."
-  do "Reset {workload} to its original state (git checkout -- . and git clean -fd), now that optimized.patch holds every change."
+from runa import Do, Sh
+
+
+def deliver(workload: str, report: str, gw: str) -> None:
+    Do(f"Write the deliverables into {report}: performance_report.md (every configuration, baseline vs optimized), code_modification_report.md (each change, its gain and its type), optimization_process_report.md (every iteration, failed ones included) and optimized.patch (git diff against the baseline commit).")
+    Do(f"Draw {report}/performance_comparison.png with {gw}/cuda/_examples/do_plot.py: baseline vs optimized per configuration, annotated with the speedup.")
+    deliverables = Sh(f"cd {report} && test -s performance_report.md && test -s optimized.patch && test -s optimization_process_report.md && test -s performance_comparison.png")
+    if not deliverables.ok:
+        Do(f"Some deliverables are missing or empty in {report}; write them.")
+    Do(f"Reset {workload} to its original state (git checkout -- . and git clean -fd), now that optimized.patch holds every change.")

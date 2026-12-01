@@ -1,54 +1,59 @@
 # Optimization: baseline, then rounds driven by what the last profile shows.
 
-from .diagnose import diagnose
+from typing import Literal
+from runa import Ask, AskChoice, AskText, Do, Fail, MaxRounds, Rule, Sh, Skill
+from .diagnose import diagnose, BOTTLENECKS
 from .record import checkpoint
 
-rule "Prefer algorithmic and data-movement changes, then hardware-utilization changes; tune block sizes, warps and stages last."
+range_profile = Skill("../skills/G-Watch/skills/gwatch-cuda-range-profile")
 
-task optimize(workload, report, budget, gw)
-  run baseline(report, gw)
-  while ask "Is there time left in the budget ({budget}), and does the last iteration's evidence point to a change worth testing?" max 40
-    let iter = ask text "What is this iteration's directory name, iter_NNN_<short label>?"
-    do "Read the prior iteration's post_* files from disk into {report}/{iter}/notes.md: the values, and the delta from the iteration before."
-    let signal = ask text "From those files, which bottleneck limits the kernel now? Answer with one word: memory, compute, stall, pipeline, occupancy or unclear."
-    run diagnose(signal, report, iter)
-    do "In {report}/{iter}/hypothesis.md, write the one change, the profile values behind it (cite the post_* files), its expected gain, and the alternatives rejected and why."
-    do "Make that one change in the smallest relevant code region of {workload}, and rebuild as {report}/env.md says."
-    let ok = run verify(report, iter)
-    if ok == "reverted"
-      run checkpoint(workload, report, iter, "failure")
-      continue
-    run measure(report, iter)
-    if ask "Did performance improve across the configurations without a regression, and did the profile move the way the hypothesis predicted?"
-      do "Keep the change. Note in {report}/{iter}/notes.md which metrics moved and by how much."
-      run checkpoint(workload, report, iter, "success")
-    elif ask "Did performance improve, but the profile contradict the hypothesis?"
-      do "Investigate the discrepancy with the tool that can explain it before deciding; keep the change only if its cause is understood, and record it."
-      run checkpoint(workload, report, iter, "partial")
-    else
-      do "Revert the change, and record which resource became the bottleneck instead."
-      run checkpoint(workload, report, iter, "failure")
+Rule("Prefer algorithmic and data-movement changes, then hardware-utilization changes; tune block sizes, warps and stages last.")
 
-task baseline(report, gw)
-  let dir = "{report}/iter_000_baseline"
-  do "Iteration 0, no code change: run the flops runner across {report}/test_configs.json into {dir}/post_flops.json, and the correctness runner into {dir}/post_correctness.json."
-  do "Choose a small metric set for the range profile from gwatch list-metrics (memory, compute pipes, occupancy), write it to {report}/metrics.txt, and profile the baseline with @gwatch-cuda-range-profile into {dir}/post_range_profile.json and .html. This metric set is locked for the run."
-  do "Write an empty {dir}/code.patch."
-  run checkpoint("", report, "iter_000_baseline", "success")
-  let base = sh "test -s {dir}/post_flops.json && test -s {dir}/post_range_profile.json && test -s {dir}/checkpoint.json"
-  if not base.ok
-    fail "The baseline is incomplete in {dir}: post_flops.json, post_range_profile.json or checkpoint.json is missing."
 
-task verify(report, iter)
-  do "Run the correctness runner across {report}/test_configs.json into {report}/{iter}/post_correctness.json."
-  if ask "Did correctness pass on every configuration in {report}/{iter}/post_correctness.json?"
-    return "passed"
-  do "Revert the change. Record in {report}/{iter}/notes.md which configurations failed and why the change was reverted."
-  return "reverted"
+def optimize(workload: str, report: str, budget: str, gw: str) -> None:
+    baseline(report, gw)
+    while MaxRounds(40) and Ask(f"Is there time left in the budget ({budget}), and does the last iteration's evidence point to a change worth testing?"):
+        iteration = AskText("What is this iteration's directory name, iter_NNN_<short label>?")
+        Do(f"Read the prior iteration's post_* files from disk into {report}/{iteration}/notes.md: the values, and the delta from the iteration before.")
+        signal = AskChoice("From those files, which bottleneck limits the kernel now? Answer with one word: memory, compute, stall, pipeline, occupancy or unclear.", BOTTLENECKS)
+        diagnose(signal, report, iteration)
+        Do(f"In {report}/{iteration}/hypothesis.md, write the one change, the profile values behind it (cite the post_* files), its expected gain, and the alternatives rejected and why.")
+        Do(f"Make that one change in the smallest relevant code region of {workload}, and rebuild as {report}/env.md says.")
+        if verify(report, iteration) == "reverted":
+            checkpoint(workload, report, iteration, "failure")
+            continue
+        measure(report, iteration)
+        if Ask("Did performance improve across the configurations without a regression, and did the profile move the way the hypothesis predicted?"):
+            Do(f"Keep the change. Note in {report}/{iteration}/notes.md which metrics moved and by how much.")
+            checkpoint(workload, report, iteration, "success")
+        elif Ask("Did performance improve, but the profile contradict the hypothesis?"):
+            Do("Investigate the discrepancy with the tool that can explain it before deciding; keep the change only if its cause is understood, and record it.")
+            checkpoint(workload, report, iteration, "partial")
+        else:
+            Do("Revert the change, and record which resource became the bottleneck instead.")
+            checkpoint(workload, report, iteration, "failure")
 
-task measure(report, iter)
-  do "Re-run the flops runner across {report}/test_configs.json into {report}/{iter}/post_flops.json, and the range profile with the metric set in {report}/metrics.txt into {report}/{iter}/post_range_profile.json."
-  do "Re-run any deeper tool this iteration's diagnosis used (PC sampling, SASS metrics, trace) into the matching post_* file, so pre and post compare."
-  let post = sh "test -s {report}/{iter}/post_flops.json && test -s {report}/{iter}/post_range_profile.json"
-  if not post.ok
-    fail "The measurement of {iter} is incomplete: post_flops.json or post_range_profile.json is missing."
+
+def baseline(report: str, gw: str) -> None:
+    baseline_dir = f"{report}/iter_000_baseline"
+    Do(f"Iteration 0, no code change: run the flops runner across {report}/test_configs.json into {baseline_dir}/post_flops.json, and the correctness runner into {baseline_dir}/post_correctness.json.")
+    Do(f"Choose a small metric set for the range profile from gwatch list-metrics (memory, compute pipes, occupancy), write it to {report}/metrics.txt, and profile the baseline with {range_profile} into {baseline_dir}/post_range_profile.json and .html. This metric set is locked for the run.")
+    Do(f"Write an empty {baseline_dir}/code.patch.")
+    checkpoint("", report, "iter_000_baseline", "success")
+    if not Sh(f"test -s {baseline_dir}/post_flops.json && test -s {baseline_dir}/post_range_profile.json && test -s {baseline_dir}/checkpoint.json"):
+        Fail(f"The baseline is incomplete in {baseline_dir}: post_flops.json, post_range_profile.json or checkpoint.json is missing.")
+
+
+def verify(report: str, iteration: str) -> Literal["passed", "reverted"]:
+    Do(f"Run the correctness runner across {report}/test_configs.json into {report}/{iteration}/post_correctness.json.")
+    if Ask(f"Did correctness pass on every configuration in {report}/{iteration}/post_correctness.json?"):
+        return "passed"
+    Do(f"Revert the change. Record in {report}/{iteration}/notes.md which configurations failed and why the change was reverted.")
+    return "reverted"
+
+
+def measure(report: str, iteration: str) -> None:
+    Do(f"Re-run the flops runner across {report}/test_configs.json into {report}/{iteration}/post_flops.json, and the range profile with the metric set in {report}/metrics.txt into {report}/{iteration}/post_range_profile.json.")
+    Do("Re-run any deeper tool this iteration's diagnosis used (PC sampling, SASS metrics, trace) into the matching post_* file, so pre and post compare.")
+    if not Sh(f"test -s {report}/{iteration}/post_flops.json && test -s {report}/{iteration}/post_range_profile.json"):
+        Fail(f"The measurement of {iteration} is incomplete: post_flops.json or post_range_profile.json is missing.")
